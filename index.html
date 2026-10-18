@@ -325,6 +325,20 @@ body.unpinned #topnav .tn-menu{display:grid}
 .editor{flex:1;min-height:260px;display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
 .editor:focus-within{border-color:var(--accent)}
 .gutter{font-feature-settings:normal;margin:0;padding:12px 10px 12px 8px;text-align:right;color:var(--ink3);font:13px/1.6 var(--mono);user-select:none;overflow:hidden;min-width:46px;border-right:1px solid var(--line);white-space:pre}
+.editor.wrap .gutter{display:none}
+.editor.wrap #padtext{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden}
+.btn.ghost.on{background:var(--sel);color:var(--accent)}
+.racts{flex:none;display:flex;align-items:center;gap:4px}
+.racts .fu{display:none;gap:4px}
+.task:hover .racts .fu,.task.on .racts .fu,.task:focus-within .racts .fu{display:flex}
+.rbtn{border:1px solid var(--line);background:var(--bg);color:var(--ink2);border-radius:7px;height:26px;min-width:30px;padding:0 6px;font:600 12px var(--mono);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.rbtn:hover{border-color:var(--accent);color:var(--accent)}
+.rbtn.start{color:var(--accent)}
+.rbtn svg{width:12px;height:12px}
+.tspan.run{color:var(--accent);font-weight:600}
+.dwork{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px}
+.dwork .btn svg{width:12px;height:12px;vertical-align:-1px}
+@media (hover:none){.racts .fu{display:none!important}}
 #padtext{font-feature-settings:normal;letter-spacing:0;flex:1;min-width:0;border:0;outline:none;resize:none;background:none;padding:12px 14px;font:13px/1.6 var(--mono);tab-size:4;white-space:pre;overflow:auto;color:var(--ink)}
 .cstat{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--ink3);margin-top:8px}
 #cpeers{display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2)}
@@ -376,7 +390,8 @@ body.gated #topnav,body.gated .app,body.gated #layer>*:not(.toast){display:none!
 @media (max-width:480px){.gqr{flex-direction:column;align-items:flex-start}.gcard{padding:22px 18px}}
 /* alerts & alarms */
 .seg2{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px}
-.seg2 button{flex:1;padding:5px 6px;border-radius:6px;font-size:12px;color:var(--ink2);white-space:nowrap}
+.seg2 button{flex:1;cursor:pointer;padding:5px 6px;border-radius:6px;font-size:12px;color:var(--ink2);white-space:nowrap}
+.fu2 button:hover{color:var(--accent);background:var(--panel)}
 .seg2 button.on{background:var(--panel);color:var(--accent);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .fhint{grid-column:2;font-size:11.5px;color:var(--ink3);margin-top:-4px}
 .alist{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
@@ -583,6 +598,7 @@ function fmtDate(s) {
 function fmtTime(t) { if (!t) return ''; let [h, m] = t.split(':').map(Number); const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; return h + (m ? ':' + pad(m) : '') + ap; }
 
 const I = {
+  play: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>',
   tasks: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/></svg>',
   calendar: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   matrix: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>',
@@ -739,20 +755,38 @@ function nextDue(d, r) {
   if (r === 'yearly') { const x = parseYmd(d); x.setFullYear(x.getFullYear() + 1); return ymd(x); }
   return d;
 }
+/* A fresh open copy of a task: new id, subtasks unticked, not started. */
+const copyTask = (t, o) => ({ ...JSON.parse(JSON.stringify(t)), id: uid(), done: false, doneAt: null, startedAt: null, origDue: undefined, rolled: undefined, subs: t.subs.map(s => ({ ...s, id: uid(), d: false })), created: Date.now(), ...o });
+/* Completes t (and sets up its next repeat). Returns an undo function and the toast text. */
+function completeTask(t) {
+  const before = JSON.parse(JSON.stringify(S.tasks));
+  t.done = true; t.doneAt = Date.now();
+  const entryId = logAddTask(t);
+  let msg = 'Completed' + (t.startedAt ? ' in ' + spanText(t.doneAt - t.startedAt) : '');
+  if (t.repeat) { S.tasks.push(copyTask(t, { due: nextDue(t.due, t.repeat) })); msg += '. Next one set for ' + fmtDate(nextDue(t.due, t.repeat)); }
+  return { msg, undo: () => { S.tasks = before; logRemove(entryId); save(); renderAll(); } };
+}
 function toggleDone(id) {
   const t = S.tasks.find(x => x.id === id); if (!t) return;
-  const before = JSON.parse(JSON.stringify(S.tasks));
-  if (!t.done) {
-    t.done = true; t.doneAt = Date.now();
-    const entryId = logAddTask(t);
-    const undo = () => { S.tasks = before; logRemove(entryId); save(); renderAll(); };
-    if (t.repeat) {
-      S.tasks.push({ ...JSON.parse(JSON.stringify(t)), id: uid(), done: false, doneAt: null, due: nextDue(t.due, t.repeat), origDue: undefined, rolled: undefined, subs: t.subs.map(s => ({ ...s, id: uid(), d: false })), created: Date.now() });
-      toast('Completed. Next one set for ' + fmtDate(nextDue(t.due, t.repeat)), undo);
-    } else toast('Completed', undo);
-  } else { logRemove(t.id + ':' + t.doneAt); t.done = false; t.doneAt = null; }
+  if (!t.done) { const r = completeTask(t); toast(r.msg, r.undo); }
+  else { logRemove(t.id + ':' + t.doneAt); t.done = false; t.doneAt = null; }
   save(); renderAll();
 }
+/* +1, +2, +3: complete the task and add the same task again n days from today. */
+function followUp(id, n) {
+  const t = S.tasks.find(x => x.id === id); if (!t || t.done || t.deleted) return;
+  const r = completeTask(t), due = addDays(today(), n), c = copyTask(t, { due, repeat: '', followOf: t.id });
+  S.tasks.push(c);
+  if (V.sel === t.id) V.sel = c.id;
+  toast(r.msg.replace(/\. Next one set.*/, '') + '. Follow-up set for ' + fmtDate(due), r.undo);
+  save(); renderAll();
+}
+function startTask(id) {
+  const t = S.tasks.find(x => x.id === id); if (!t || t.done) return;
+  t.startedAt = Date.now(); save(); renderAll(); toast('Started at ' + hm(t.startedAt), () => { t.startedAt = null; save(); renderAll(); });
+}
+/* 95 min -> "1h 35m", 20 min -> "20m" */
+function spanText(ms) { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? 'under 1m' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : ''); }
 function delTask(id) {
   const t = S.tasks.find(x => x.id === id); if (!t) return;
   if (t.deleted) { S.tasks = S.tasks.filter(x => x.id !== id); }
@@ -953,13 +987,15 @@ function taskRow(t, opts = {}) {
   if (t.repeat) meta.push('<span>Repeats</span>');
   if (t.origDue && !t.done && t.origDue !== t.due) meta.push(`<span title="Originally due ${esc(fmtDate(t.origDue))}">Moved from ${esc(fmtDate(t.origDue))}</span>`);
   if (t.alert) meta.push(`<span>${t.alert === 'alarm' ? I.alarms.replace('width="19" height="19"', 'width="12" height="12" style="vertical-align:-1px"') + ' Alarm' : I.bell + ' Notification'}${t.alertBefore ? ', ' + beforeLabel(t.alertBefore) : ''}</span>`);
+  if (t.startedAt) meta.push(t.done && t.doneAt ? `<span class="tspan">${hm(t.startedAt)} to ${hm(t.doneAt)}, ${spanText(t.doneAt - t.startedAt)}</span>` : `<span class="tspan run">Started ${hm(t.startedAt)}</span>`);
   t.tags.forEach(g => meta.push(`<span class="tag">#${esc(g)}</span>`));
   const w = whenLabel(t, opts), od = !t.done && t.due && t.due < tdy;
+  const acts = t.done || t.deleted ? '' : `<span class="racts">${t.startedAt ? '' : `<button class="rbtn start" data-act="tstart" data-id="${t.id}" aria-label="Start: ${esc(t.title)}" title="Start (records the start time)">${I.play}</button>`}<span class="fu">${[1, 2, 3].map(n => `<button class="rbtn" data-act="tfollow" data-n="${n}" data-id="${t.id}" aria-label="Complete and follow up in ${n} day${n > 1 ? 's' : ''}" title="Complete, and add it again in ${n} day${n > 1 ? 's' : ''}">+${n}</button>`).join('')}</span></span>`;
   const noteIc = t.notes || t.subs.length ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink3)" stroke-width="2" stroke-linecap="round" style="flex:none" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>' : '';
   return `<div class="task${t.done ? ' done' : ''}${V.sel === t.id ? ' on' : ''}" data-act="sel" data-id="${t.id}" draggable="true" data-drag="${t.id}">
     <button class="chk p${t.pri}" data-act="done" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Complete'}: ${esc(t.title)}">${I.check}</button>
     <div class="tline"><div class="tmain"><div class="tt">${esc(t.title)}</div>${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}</div>
-    ${noteIc}${w ? `<span class="when${od ? ' od' : ''}">${esc(w)}</span>` : ''}</div>
+    ${noteIc}${acts}${w ? `<span class="when${od ? ' od' : ''}">${esc(w)}</span>` : ''}</div>
   </div>`;
 }
 const SORTS = { date: sortT, priority: (a, b) => (b.pri - a.pri) || sortT(a, b), title: (a, b) => a.title.localeCompare(b.title) };
@@ -1187,6 +1223,11 @@ function renderDetail() {
       <button class="iconbtn" data-act="close" aria-label="Close details">${I.close}</button></div>
     <div class="dbody">
       <textarea class="dtitle" id="dtitle" rows="1" aria-label="Title">${esc(t.title)}</textarea>
+      ${t.deleted ? '' : `<div class="field"><label>Work</label><div class="dwork">${t.done
+        ? (t.startedAt ? `<span>Started ${hm(t.startedAt)}, completed ${hm(t.doneAt)}, took ${spanText(t.doneAt - t.startedAt)}</span>` : `<span>Completed ${hm(t.doneAt)}</span>`)
+        : t.startedAt ? `<span>Started ${fmtDate(ymd(new Date(t.startedAt)))} ${hm(t.startedAt)}</span><button class="btn ghost" data-act="tstartclr">Clear</button>`
+        : `<button class="btn" data-act="tstart" data-id="${t.id}">${I.play} Start</button><span class="fhint">Records when you start. Completing records the finish.</span>`}</div></div>
+      ${t.done ? '' : `<div class="field"><label>Follow up</label><div class="seg2 fu2" role="group" aria-label="Complete and follow up">${[1, 2, 3].map(n => `<button data-act="tfollow" data-n="${n}" data-id="${t.id}" title="Complete, and add it again in ${n} day${n > 1 ? 's' : ''}">+${n} day${n > 1 ? 's' : ''}</button>`).join('')}</div><span class="fhint">Completes this task and adds it again on ${['', 1, 2, 3].slice(1).map(n => fmtDate(addDays(today(), n))).join(', ')}.</span></div>`}`}
       <div class="field"><label for="ddue">Date</label><input type="date" id="ddue" value="${t.due || ''}"></div>
       <div class="field"><label for="dtime">Time</label><input type="time" id="dtime" value="${t.time || ''}"></div>
       <div class="field"><label for="drep">Repeat</label><select id="drep">${[['', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Every weekday'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']].map(([v, n]) => `<option value="${v}"${t.repeat === v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
@@ -1267,8 +1308,11 @@ document.addEventListener('click', e => {
   switch (act) {
     case 'view': if (V.view === 'clip' && a.dataset.v !== 'clip' && CL.padRoom) { CL.padRoom.leave().catch(() => {}); CL.padRoom = null; } V.view = a.dataset.v; V.sel = null; if (V.view === 'clip') setTimeout(joinPad, 0); $('#side').classList.remove('open'); $('#scrim').classList.remove('on'); renderAll(); break;
     case 'f': V.view = 'tasks'; V.f = { type: a.dataset.type, id: a.dataset.id }; V.sel = null; closeLayers(); renderAll(); break;
-    case 'sel': if (e.target.closest('[data-act="done"]')) return; V.sel = id; renderMain(); renderDetail(); break;
+    case 'sel': if (e.target.closest('[data-act="done"],[data-act="tstart"],[data-act="tfollow"]')) return; V.sel = id; renderMain(); renderDetail(); break;
     case 'done': e.stopPropagation(); toggleDone(id); break;
+    case 'tstart': e.stopPropagation(); startTask(id); break;
+    case 'tstartclr': if (t) { t.startedAt = null; save(); renderAll(); } break;
+    case 'tfollow': e.stopPropagation(); followUp(id, Number(a.dataset.n)); break;
     case 'close': V.sel = null; renderMain(); renderDetail(); break;
     case 'sortmenu': { const r = a.getBoundingClientRect(); ctxMenu(r.left - 110, r.bottom + 4, [['date', 'Sort by date'], ['priority', 'Sort by priority'], ['title', 'Sort by title']].map(([k, n]) => ({ label: (V.sort === k ? '✓ ' : '') + n, fn: () => { V.sort = k; renderMain(); } }))); break; }
     case 'searchfocus': if (V.view !== 'tasks') { V.view = 'tasks'; renderAll(); }  setTimeout(() => $('#q')?.focus(), 0); break;
@@ -1508,11 +1552,12 @@ function renderClip(m) {
         <button class="btn" data-act="clipcopy">Copy all</button>
         <button class="btn ghost" data-act="clippaste">Paste</button>
         <button class="btn ghost" data-act="clipclear">Clear</button>
+        <button class="btn ghost${S.settings.clipWrap ? ' on' : ''}" data-act="clipwrap" aria-pressed="${!!S.settings.clipWrap}" title="Wrap long lines to fit the box">Wrap text${S.settings.clipWrap ? ': on' : ''}</button>
         ${CL.db ? `<button class="btn ghost" data-act="clipshare">${c.shared ? 'Make private' : 'Share live'}</button>` : ''}
         <span class="grow"></span>
         <button class="danger" data-act="clipdel">Delete</button>
       </div>
-      <div class="editor"><pre class="gutter" id="cgut" aria-hidden="true"></pre><textarea id="padtext" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="Clip text" placeholder="Paste or type here">${esc(c.body || '')}</textarea></div>
+      <div class="editor${S.settings.clipWrap ? ' wrap' : ''}"><pre class="gutter" id="cgut" aria-hidden="true"></pre><textarea id="padtext" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="${S.settings.clipWrap ? 'soft' : 'off'}" aria-label="Clip text" placeholder="Paste or type here">${esc(c.body || '')}</textarea></div>
       <div class="cstat"><span id="cpeers"></span><span><span id="cstat"></span>, <span id="csave">${esc(CL.saveText || (CL.db ? 'Synced' : 'Saved on this device'))}</span></span></div>
       ${c.shared ? '<div class="hint" style="margin-top:6px">Live clips are visible to everyone you share this Tudo page with, and they can edit them.</div>' : ''}`
     : '<div class="empty"><b>No clip selected</b>Choose New clip to start one.</div>'}</div></div>`;
@@ -1603,6 +1648,7 @@ async function clipAction(act, a) {
     try { const txt = await navigator.clipboard.readText(); const ta = $('#padtext'); ta.focus(); ta.setRangeText(txt, ta.selectionStart, ta.selectionEnd, 'end'); clipLocalEdit(); }
     catch (e) { $('#padtext').focus(); toast('Your browser blocked paste here. Press Ctrl+V or ⌘V instead.'); }
   }
+  if (act === 'clipwrap') { const ta = $('#padtext'), pos = ta ? [ta.selectionStart, ta.selectionEnd] : null; S.settings.clipWrap = !S.settings.clipWrap; save(); renderMain(); const t2 = $('#padtext'); if (t2 && pos) { t2.focus(); t2.setSelectionRange(pos[0], pos[1]); } return; }
   if (act === 'clipclear') { const ta = $('#padtext'), prev = ta.value; ta.value = ''; clipLocalEdit(); toast('Cleared', () => { const t2 = $('#padtext'); if (t2) { t2.value = prev; clipLocalEdit(); } }); }
   if (act === 'clipshare') toggleShare(c);
   if (act === 'clipdel') {
@@ -1898,33 +1944,53 @@ function audio() { try { if (!AC) AC = new (window.AudioContext || window.webkit
 document.addEventListener('pointerdown', () => { audio(); if (RING.cur && !RING.loop) startRingSound(); }, true);
 /* Alarm tones: synthesized here, so they are original and free to use. The same definitions generate the
    Android sound files at build time (scripts/prepare-android.mjs reads the block between the markers).
-   Each note: [start s, frequency Hz, length s, wave, volume, glide-to Hz or 0]. len = seconds before repeating. */
+   Each note: [start s, frequency Hz, length s, wave, volume, glide-to Hz or 0, 1 = held (otherwise it fades like a strike)].
+   len = seconds before repeating. */
 /*TONES-START*/
 const TONES = {
-  "beep": { "label": "Classic beep", "len": 1.6, "notes": [[0, 880, 0.18, "square", 0.12, 0], [0.25, 880, 0.18, "square", 0.12, 0], [0.5, 880, 0.18, "square", 0.12, 0]] },
-  "chime": { "label": "Chime", "len": 1.6, "notes": [[0, 660, 0.5, "sine", 0.22, 0], [0.18, 880, 0.5, "sine", 0.22, 0], [0.36, 1320, 0.5, "sine", 0.22, 0]] },
-  "pulse": { "label": "Pulse", "len": 1.6, "notes": [[0, 440, 0.25, "sawtooth", 0.09, 0], [0.3, 550, 0.25, "sawtooth", 0.09, 0], [0.6, 660, 0.25, "sawtooth", 0.09, 0], [0.9, 770, 0.25, "sawtooth", 0.09, 0]] },
-  "digital": { "label": "Digital watch", "len": 1.0, "notes": [[0, 2400, 0.06, "square", 0.07, 0], [0.1, 2400, 0.06, "square", 0.07, 0], [0.2, 2400, 0.06, "square", 0.07, 0], [0.3, 2400, 0.06, "square", 0.07, 0]] },
-  "bell": { "label": "Bell", "len": 2.6, "notes": [[0, 523.25, 2.4, "sine", 0.22, 0], [0, 1046.5, 1.6, "sine", 0.1, 0], [0, 1255.8, 1.2, "sine", 0.07, 0], [0, 1569.8, 0.9, "sine", 0.05, 0], [0, 2197.7, 0.6, "sine", 0.035, 0]] },
-  "marimba": { "label": "Marimba", "len": 1.8, "notes": [[0, 523.25, 0.4, "sine", 0.26, 0], [0, 2093, 0.08, "sine", 0.05, 0], [0.15, 659.25, 0.4, "sine", 0.26, 0], [0.15, 2637, 0.08, "sine", 0.05, 0], [0.3, 783.99, 0.4, "sine", 0.26, 0], [0.3, 3136, 0.08, "sine", 0.05, 0], [0.45, 1046.5, 0.6, "sine", 0.26, 0]] },
-  "rise": { "label": "Gentle rise", "len": 2.6, "notes": [[0, 392, 1.0, "triangle", 0.2, 0], [0.4, 493.88, 1.0, "triangle", 0.2, 0], [0.8, 587.33, 1.4, "triangle", 0.22, 0]] },
-  "birds": { "label": "Birdsong", "len": 1.8, "notes": [[0, 2200, 0.09, "sine", 0.16, 3400], [0.13, 2300, 0.09, "sine", 0.16, 3500], [0.55, 2800, 0.12, "sine", 0.14, 1900], [0.75, 2600, 0.08, "sine", 0.15, 3800], [0.87, 2600, 0.08, "sine", 0.15, 3800]] },
-  "urgent": { "label": "Urgent", "len": 1.0, "notes": [[0, 960, 0.22, "square", 0.1, 0], [0.25, 770, 0.22, "square", 0.1, 0], [0.5, 960, 0.22, "square", 0.1, 0], [0.75, 770, 0.22, "square", 0.1, 0]] }
+  "clock": {"label": "Alarm clock bell", "len": 1.5, "notes": [[0.0, 2350, 0.11, "sine", 0.45, 0], [0.0, 3520, 0.05, "triangle", 0.14, 0], [0.042, 2350, 0.11, "sine", 0.45, 0], [0.042, 3520, 0.05, "triangle", 0.14, 0], [0.084, 2350, 0.11, "sine", 0.45, 0], [0.084, 3520, 0.05, "triangle", 0.14, 0], [0.126, 2350, 0.11, "sine", 0.45, 0], [0.126, 3520, 0.05, "triangle", 0.14, 0], [0.168, 2350, 0.11, "sine", 0.45, 0], [0.168, 3520, 0.05, "triangle", 0.14, 0], [0.21, 2350, 0.11, "sine", 0.45, 0], [0.21, 3520, 0.05, "triangle", 0.14, 0], [0.252, 2350, 0.11, "sine", 0.45, 0], [0.252, 3520, 0.05, "triangle", 0.14, 0], [0.294, 2350, 0.11, "sine", 0.45, 0], [0.294, 3520, 0.05, "triangle", 0.14, 0], [0.336, 2350, 0.11, "sine", 0.45, 0], [0.336, 3520, 0.05, "triangle", 0.14, 0], [0.378, 2350, 0.11, "sine", 0.45, 0], [0.378, 3520, 0.05, "triangle", 0.14, 0], [0.42, 2350, 0.11, "sine", 0.45, 0], [0.42, 3520, 0.05, "triangle", 0.14, 0], [0.462, 2350, 0.11, "sine", 0.45, 0], [0.462, 3520, 0.05, "triangle", 0.14, 0], [0.7, 2350, 0.11, "sine", 0.45, 0], [0.7, 3520, 0.05, "triangle", 0.14, 0], [0.742, 2350, 0.11, "sine", 0.45, 0], [0.742, 3520, 0.05, "triangle", 0.14, 0], [0.784, 2350, 0.11, "sine", 0.45, 0], [0.784, 3520, 0.05, "triangle", 0.14, 0], [0.826, 2350, 0.11, "sine", 0.45, 0], [0.826, 3520, 0.05, "triangle", 0.14, 0], [0.868, 2350, 0.11, "sine", 0.45, 0], [0.868, 3520, 0.05, "triangle", 0.14, 0], [0.91, 2350, 0.11, "sine", 0.45, 0], [0.91, 3520, 0.05, "triangle", 0.14, 0], [0.952, 2350, 0.11, "sine", 0.45, 0], [0.952, 3520, 0.05, "triangle", 0.14, 0], [0.994, 2350, 0.11, "sine", 0.45, 0], [0.994, 3520, 0.05, "triangle", 0.14, 0], [1.036, 2350, 0.11, "sine", 0.45, 0], [1.036, 3520, 0.05, "triangle", 0.14, 0], [1.078, 2350, 0.11, "sine", 0.45, 0], [1.078, 3520, 0.05, "triangle", 0.14, 0], [1.12, 2350, 0.11, "sine", 0.45, 0], [1.12, 3520, 0.05, "triangle", 0.14, 0], [1.162, 2350, 0.11, "sine", 0.45, 0], [1.162, 3520, 0.05, "triangle", 0.14, 0]]},
+  "siren": {"label": "Siren", "len": 1.0, "notes": [[0, 600, 0.5, "sawtooth", 0.35, 1400, 1], [0.5, 1400, 0.5, "sawtooth", 0.35, 600, 1]]},
+  "smoke": {"label": "Smoke detector", "len": 3.6, "notes": [[0, 3150, 0.45, "triangle", 0.45, 0, 1], [0.9, 3150, 0.45, "triangle", 0.45, 0, 1], [1.8, 3150, 0.45, "triangle", 0.45, 0, 1]]},
+  "klaxon": {"label": "Klaxon", "len": 1.4, "notes": [[0, 330, 0.55, "square", 0.22, 0, 1], [0, 415, 0.55, "square", 0.22, 0, 1], [0, 165, 0.55, "sawtooth", 0.18, 0, 1], [0.7, 330, 0.55, "square", 0.22, 0, 1], [0.7, 415, 0.55, "square", 0.22, 0, 1], [0.7, 165, 0.55, "sawtooth", 0.18, 0, 1]]},
+  "buzzer": {"label": "Buzzer", "len": 1.1, "notes": [[0, 220, 0.8, "sawtooth", 0.3, 0, 1], [0, 223, 0.8, "square", 0.2, 0, 1]]},
+  "rapid": {"label": "Rapid beep", "len": 1.2, "notes": [[0.0, 1975, 0.07, "square", 0.3, 0, 1], [0.1, 1975, 0.07, "square", 0.3, 0, 1], [0.2, 1975, 0.07, "square", 0.3, 0, 1], [0.3, 1975, 0.07, "square", 0.3, 0, 1], [0.4, 1975, 0.07, "square", 0.3, 0, 1], [0.5, 1975, 0.07, "square", 0.3, 0, 1], [0.6, 1975, 0.07, "square", 0.3, 0, 1], [0.7, 1975, 0.07, "square", 0.3, 0, 1]]},
+  "rising": {"label": "Rising alert", "len": 0.8, "notes": [[0.0, 880, 0.12, "square", 0.3, 0, 1], [0.13, 1047, 0.12, "square", 0.3, 0, 1], [0.26, 1319, 0.12, "square", 0.3, 0, 1], [0.39, 1760, 0.12, "square", 0.3, 0, 1]]},
+  "beep": {"label": "Classic beep", "len": 1.6, "notes": [[0, 880, 0.18, "square", 0.12, 0], [0.25, 880, 0.18, "square", 0.12, 0], [0.5, 880, 0.18, "square", 0.12, 0]]},
+  "chime": {"label": "Chime", "len": 1.6, "notes": [[0, 660, 0.5, "sine", 0.22, 0], [0.18, 880, 0.5, "sine", 0.22, 0], [0.36, 1320, 0.5, "sine", 0.22, 0]]},
+  "pulse": {"label": "Pulse", "len": 1.6, "notes": [[0, 440, 0.25, "sawtooth", 0.09, 0], [0.3, 550, 0.25, "sawtooth", 0.09, 0], [0.6, 660, 0.25, "sawtooth", 0.09, 0], [0.9, 770, 0.25, "sawtooth", 0.09, 0]]},
+  "digital": {"label": "Digital watch", "len": 1.0, "notes": [[0, 2400, 0.06, "square", 0.07, 0], [0.1, 2400, 0.06, "square", 0.07, 0], [0.2, 2400, 0.06, "square", 0.07, 0], [0.3, 2400, 0.06, "square", 0.07, 0]]},
+  "bell": {"label": "Bell", "len": 2.6, "notes": [[0, 523.25, 2.4, "sine", 0.22, 0], [0, 1046.5, 1.6, "sine", 0.1, 0], [0, 1255.8, 1.2, "sine", 0.07, 0], [0, 1569.8, 0.9, "sine", 0.05, 0], [0, 2197.7, 0.6, "sine", 0.035, 0]]},
+  "marimba": {"label": "Marimba", "len": 1.8, "notes": [[0, 523.25, 0.4, "sine", 0.26, 0], [0, 2093, 0.08, "sine", 0.05, 0], [0.15, 659.25, 0.4, "sine", 0.26, 0], [0.15, 2637, 0.08, "sine", 0.05, 0], [0.3, 783.99, 0.4, "sine", 0.26, 0], [0.3, 3136, 0.08, "sine", 0.05, 0], [0.45, 1046.5, 0.6, "sine", 0.26, 0]]},
+  "rise": {"label": "Gentle rise", "len": 2.6, "notes": [[0, 392, 1.0, "triangle", 0.2, 0], [0.4, 493.88, 1.0, "triangle", 0.2, 0], [0.8, 587.33, 1.4, "triangle", 0.22, 0]]},
+  "birds": {"label": "Birdsong", "len": 1.8, "notes": [[0, 2200, 0.09, "sine", 0.16, 3400], [0.13, 2300, 0.09, "sine", 0.16, 3500], [0.55, 2800, 0.12, "sine", 0.14, 1900], [0.75, 2600, 0.08, "sine", 0.15, 3800], [0.87, 2600, 0.08, "sine", 0.15, 3800]]},
+  "urgent": {"label": "Urgent", "len": 1.0, "notes": [[0, 960, 0.22, "square", 0.1, 0], [0.25, 770, 0.22, "square", 0.1, 0], [0.5, 960, 0.22, "square", 0.1, 0], [0.75, 770, 0.22, "square", 0.1, 0]]}
 };
 /*TONES-END*/
 const TONE_KEYS = Object.keys(TONES);
-const toneLabel = k => (TONES[k] || TONES.beep).label;
+const toneLabel = k => (TONES[k] || TONES.clock).label;
 function tone(ac, f, t0, dur, type = 'sine', vol = .2) { const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = f; o.connect(g); g.connect(ac.destination); g.gain.setValueAtTime(0, ac.currentTime + t0); g.gain.linearRampToValueAtTime(vol, ac.currentTime + t0 + .02); g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + t0 + dur); o.start(ac.currentTime + t0); o.stop(ac.currentTime + t0 + dur + .02); }
-function playTone(ac, spec) {
-  for (const [t, f, d, w, v, f2] of spec.notes) {
-    const o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + t;
-    o.type = w; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + d * 0.8);
-    o.connect(g); g.connect(ac.destination);
-    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(v, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t0 + d);
+/* All tones go through one boost and limiter, so they play loud without distorting. */
+let MASTER = null;
+function masterOut(ac) {
+  if (MASTER && MASTER.context === ac) return MASTER;
+  const c = ac.createDynamicsCompressor(); c.threshold.value = -14; c.knee.value = 6; c.ratio.value = 12; c.attack.value = 0.003; c.release.value = 0.15;
+  const g = ac.createGain(); g.gain.value = 1.8; g.connect(c); c.connect(ac.destination); MASTER = g; return g;
+}
+const DEF_TONE = 'clock';
+const toneOf = k => TONES[k] || TONES[DEF_TONE];
+function playTone(ac, spec, level = 1) {
+  const out = masterOut(ac), top = Math.max(...spec.notes.map(n => n[4])), k = level * 0.55 / top;
+  for (const [t, f, d, w, v0, f2, hold] of spec.notes) {
+    const o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + t, v = v0 * k;
+    o.type = w; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + d * (hold ? 1 : 0.8));
+    o.connect(g); g.connect(out);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(v, t0 + 0.01);
+    if (hold) { g.gain.setValueAtTime(v, t0 + d - 0.03); g.gain.linearRampToValueAtTime(0, t0 + d); }
+    else g.gain.exponentialRampToValueAtTime(0.001, t0 + d);
     o.start(t0); o.stop(t0 + d + 0.02);
   }
 }
-function playSound(name) { const ac = audio(); if (ac && ac.state === 'running') playTone(ac, TONES[name] || TONES.beep); }
+function playSound(name, level = 0.8) { const ac = audio(); if (ac && ac.state === 'running') playTone(ac, toneOf(name), level); }
 
 /* notifications */
 const canNotify = () => 'Notification' in window;
@@ -1943,8 +2009,10 @@ const RING = { queue: [], cur: null, loop: null, stopT: null };
 function startRingSound() {
   clearInterval(RING.loop);
   const ac = audio(); if (!ac || ac.state !== 'running') { RING.loop = null; return; }
-  const snd = RING.cur && RING.cur.sound || 'beep';
-  playSound(snd); RING.loop = setInterval(() => playSound(snd), Math.round((TONES[snd] || TONES.beep).len * 1000));
+  /* Starts at 60% and gets louder on each repeat until it is at full volume. */
+  const snd = RING.cur && RING.cur.sound || DEF_TONE; let n = 0;
+  const go = () => playSound(snd, Math.min(1, 0.6 + 0.1 * n++));
+  go(); RING.loop = setInterval(go, Math.round(toneOf(snd).len * 1000));
 }
 function ring(item) {
   if (RING.cur && RING.cur.key === item.key) return;
@@ -1966,17 +2034,17 @@ function renderRing() {
   document.title = '⏰ ' + c.label;
   setTimeout(() => r.querySelector('.dis')?.focus(), 30);
 }
-function nextRing() { clearInterval(RING.loop); RING.loop = null; clearTimeout(RING.stopT); RING.cur = null; const n = RING.queue.shift(); if (n) ring(n); else renderRing(); }
+function nextRing() { if (LN) LN.removeAllDeliveredNotifications().catch(() => {}); clearInterval(RING.loop); RING.loop = null; clearTimeout(RING.stopT); RING.cur = null; const n = RING.queue.shift(); if (n) ring(n); else renderRing(); }
 function snoozeCur(mins) { const c = RING.cur; if (!c) return; S.snooze = (S.snooze || []).filter(x => x.key !== c.key); S.snooze.push({ ...c, at: Date.now() + mins * 60000 }); save(); nextRing(); }
 $('#ring').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return; if (b.dataset.r === 'snooze') snoozeCur(RING.cur.snooze || 10); else nextRing(); if (V.view === 'alarms') renderMain(); });
 document.addEventListener('keydown', e => { if (RING.cur && e.key === 'Escape') { e.preventDefault(); nextRing(); } }, true);
 
 function fireTask(t, key) {
   const when = (t.time || '09:00');
-  if (t.alert === 'alarm') { ring({ key, kind: 'task', label: t.title, time: when, sub: fmtDate(t.due) + (t.alertBefore ? ', alert set ' + beforeLabel(t.alertBefore) : ''), sound: S.settings.taskSound || 'beep', snooze: 10, taskId: t.id }); sysNotify('⏰ ' + t.title, 'Due ' + fmtDate(t.due) + ' ' + when, key); }
+  if (t.alert === 'alarm') { ring({ key, kind: 'task', label: t.title, time: when, sub: fmtDate(t.due) + (t.alertBefore ? ', alert set ' + beforeLabel(t.alertBefore) : ''), sound: S.settings.taskSound || DEF_TONE, snooze: 10, taskId: t.id }); sysNotify('⏰ ' + t.title, 'Due ' + fmtDate(t.due) + ' ' + when, key); }
   else { playSound('chime'); showNote(t.title, 'Due ' + fmtDate(t.due) + ' ' + when + (t.alertBefore ? ' (' + beforeLabel(t.alertBefore) + ')' : ''), t.id); sysNotify(t.title, 'Due ' + fmtDate(t.due) + ' ' + when, key); }
 }
-function fireAlarm(al, d, key) { ring({ key, kind: 'alarm', label: al.label || 'Alarm', time: al.time, sub: schedText(al), sound: al.sound || 'beep', snooze: al.snooze || 10 }); sysNotify('⏰ ' + (al.label || 'Alarm'), al.time, key); }
+function fireAlarm(al, d, key) { ring({ key, kind: 'alarm', label: al.label || 'Alarm', time: al.time, sub: schedText(al), sound: al.sound || DEF_TONE, snooze: al.snooze || 10 }); sysNotify('⏰ ' + (al.label || 'Alarm'), al.time, key); }
 
 const GRACE = 15 * 60000;
 function checkAlerts() {
@@ -2027,7 +2095,7 @@ function renderAlarms(m) {
 function alarmModal(al) {
   closeLayers();
   const t0 = today(), maxD = addDays(t0, MAX_DAYS);
-  const A = al ? JSON.parse(JSON.stringify(al)) : { id: uid(), label: '', time: (() => { const d = new Date(Date.now() + 3600e3); return pad(d.getHours()) + ':00'; })(), start: t0, end: addDays(t0, 29), repeat: 'once', days: [1, 2, 3, 4, 5], on: true, sound: 'beep', snooze: 10, created: Date.now() };
+  const A = al ? JSON.parse(JSON.stringify(al)) : { id: uid(), label: '', time: (() => { const d = new Date(Date.now() + 3600e3); return pad(d.getHours()) + ':00'; })(), start: t0, end: addDays(t0, 29), repeat: 'once', days: [1, 2, 3, 4, 5], on: true, sound: DEF_TONE, snooze: 10, created: Date.now() };
   if (A.start < t0) A.start = t0;
   if (!A.end || A.end > maxD) A.end = maxD;
   const el = document.createElement('div'); el.className = 'modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', al ? 'Edit alarm' : 'New alarm'); el.style.width = 'min(440px,94vw)';
@@ -2084,7 +2152,7 @@ function alarmAction(act, id) {
   if (act === 'notifyperm') { try { Notification.requestPermission().then(() => renderMain()); } catch (e) {} return; }
   if (!al) return;
   if (act === 'alarmedit') return alarmModal(al);
-  if (act === 'alarmtest') { audio(); return playSound(al.sound || 'beep'); }
+  if (act === 'alarmtest') { audio(); return playSound(al.sound || DEF_TONE); }
   if (act === 'alarmtoggle') {
     if (!al.on) { const t0 = today(); if (al.start < t0) al.start = t0; if ((al.end || al.start) < al.start || !alarmNext({ ...al, on: true })) { if (al.repeat === 'once') { toast('This one-time alarm has passed. Edit it to pick a new date.'); return alarmModal(al); } al.end = addDays(t0, MAX_DAYS); } }
     al.on = !al.on; save(); renderMain(); return;
@@ -2100,7 +2168,9 @@ const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && windo
 const LN = NATIVE && Capacitor.Plugins ? Capacitor.Plugins.LocalNotifications : null;
 const CapApp = NATIVE && Capacitor.Plugins ? Capacitor.Plugins.App : null;
 const NSTATE = { exact: true, perm: 'unknown' };
-const toneChannel = k => 'tudo-alarm-' + (TONES[k] ? k : 'beep');
+/* v2 channels play on the alarm volume and repeat until answered (see scripts/prepare-android.mjs).
+   Android never changes a channel's sound settings after it is made, so the old ones are deleted. */
+const toneChannel = k => 'tudo-alarm2-' + (TONES[k] ? k : DEF_TONE);
 function nid(key) { let h2 = 0; for (let i = 0; i < key.length; i++) h2 = (h2 * 31 + key.charCodeAt(i)) | 0; return (Math.abs(h2) % 2000000000) + 1; }
 let nsT = null;
 function nativeSchedule() {
@@ -2129,7 +2199,7 @@ async function nativeInit() {
   if (!LN) return;
   try {
     for (const k of TONE_KEYS) await LN.createChannel({ id: toneChannel(k), name: 'Alarm: ' + TONES[k].label, description: 'Alarms that use the ' + TONES[k].label + ' tone', importance: 5, visibility: 0, sound: 'tone_' + k + '.wav', vibration: true, lights: true, lightColor: '#2740CB' });
-    try { await LN.deleteChannel({ id: 'daybook-alarms' }); } catch (e) {}
+    for (const id of ['daybook-alarms', 'beep', 'chime', 'pulse', 'digital', 'bell', 'marimba', 'rise', 'birds', 'urgent'].map((k, i) => i ? 'tudo-alarm-' + k : k)) { try { await LN.deleteChannel({ id }); } catch (e) {} }
     await LN.createChannel({ id: 'daybook-reminders', name: 'Task notifications', description: 'Task reminders', importance: 4, visibility: 0, sound: 'chime.wav', vibration: true });
     await nativeCheckPerms();
     if (NSTATE.perm !== 'granted') { const r = await LN.requestPermissions(); NSTATE.perm = r.display; }
@@ -2236,7 +2306,7 @@ async function logSave(m, arr) {
 }
 function taskEntry(t) {
   const l = listById(t.listId), d = new Date(t.doneAt);
-  return { id: t.id + ':' + t.doneAt, taskId: t.id, type: 'task', date: ymd(d), at: t.doneAt, title: t.title, list: l.name, icon: l.icon || '', color: taskColor(t), pri: t.pri || 0, tags: t.tags || [], notes: (t.notes || '').slice(0, 1000), subs: [t.subs.filter(s => s.d).length, t.subs.length], due: t.due || null, time: t.time || null, origDue: t.origDue || null };
+  return { id: t.id + ':' + t.doneAt, taskId: t.id, type: 'task', date: ymd(d), at: t.doneAt, title: t.title, list: l.name, icon: l.icon || '', color: taskColor(t), pri: t.pri || 0, tags: t.tags || [], notes: (t.notes || '').slice(0, 1000), subs: [t.subs.filter(s => s.d).length, t.subs.length], due: t.due || null, time: t.time || null, origDue: t.origDue || null, start: t.startedAt || null };
 }
 function logAddTask(t) {
   const e = taskEntry(t), m = monthOf(e.date);
@@ -2333,7 +2403,7 @@ async function renderLog(m) {
     return `<div class="lgday"><h3>${parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}<span>${nt} task${nt === 1 ? '' : 's'}${nf ? ', ' + fmtMins(nf) + ' focus' : ''}</span></h3>
       ${es.map(e => e.type === 'focus' ? `<div class="lgrow focus"><span class="tm">${hm(e.at)}</span><span>${I.focus.replace('width="19" height="19"', 'width="14" height="14"')}</span><div class="tt">Focus session, ${e.mins} min${e.title ? ' on ' + esc(e.title) : ''}</div></div>`
         : `<div class="lgrow"><span class="tm">${hm(e.at)}</span><span style="margin-top:2px">${I.flag(e.pri ? priColor(e.pri) : 'none')}</span><div><div class="tt">${esc(e.title)}</div>
-          <div class="meta"><span>${e.icon ? esc(e.icon) + ' ' : ''}${esc(e.list)}</span>${e.pri ? `<span>${PRI[e.pri]}</span>` : ''}${e.subs && e.subs[1] ? `<span>Subtasks ${e.subs[0]}/${e.subs[1]}</span>` : ''}${e.origDue && e.origDue !== e.date ? `<span>Planned for ${esc(fmtDate(e.origDue))}</span>` : ''}${(e.tags || []).map(g => `<span class="tag">#${esc(g)}</span>`).join('')}</div>
+          <div class="meta">${e.start ? `<span>Started ${hm(e.start)}, took ${spanText(e.at - e.start)}</span>` : ''}<span>${e.icon ? esc(e.icon) + ' ' : ''}${esc(e.list)}</span>${e.pri ? `<span>${PRI[e.pri]}</span>` : ''}${e.subs && e.subs[1] ? `<span>Subtasks ${e.subs[0]}/${e.subs[1]}</span>` : ''}${e.origDue && e.origDue !== e.date ? `<span>Planned for ${esc(fmtDate(e.origDue))}</span>` : ''}${(e.tags || []).map(g => `<span class="tag">#${esc(g)}</span>`).join('')}</div>
           ${e.notes ? `<details><summary>Notes</summary><div class="nt">${esc(e.notes)}</div></details>` : ''}</div></div>`).join('')}</div>`;
   }).join('');
   const canCsv = !NATIVE && !window.claude;
@@ -2349,11 +2419,11 @@ async function renderLog(m) {
 }
 function logText(rows) {
   const g = {}; rows.filter(e => e.type === 'task').forEach(e => (g[e.date] = g[e.date] || []).push(e));
-  return Object.keys(g).sort().map(d => parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + '\n' + g[d].sort((a, b) => a.at - b.at).map(e => `- ${hm(e.at)} ${e.title}${e.pri ? ' [' + PRI[e.pri] + ']' : ''} (${e.list})`).join('\n')).join('\n\n');
+  return Object.keys(g).sort().map(d => parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + '\n' + g[d].sort((a, b) => a.at - b.at).map(e => `- ${e.start ? hm(e.start) + '-' : ''}${hm(e.at)} ${e.title}${e.pri ? ' [' + PRI[e.pri] + ']' : ''} (${e.list})`).join('\n')).join('\n\n');
 }
 function logCsv(rows) {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  return ['Date,Time,Task,List,Severity,Tags,Planned for,Notes'].concat(rows.filter(e => e.type === 'task').sort((a, b) => a.at - b.at).map(e => [e.date, hm(e.at), e.title, e.list, PRI[e.pri], (e.tags || []).join(' '), e.origDue || e.due || '', e.notes || ''].map(q).join(','))).join('\r\n');
+  return ['Date,Started,Completed,Minutes,Task,List,Severity,Tags,Planned for,Notes'].concat(rows.filter(e => e.type === 'task').sort((a, b) => a.at - b.at).map(e => [e.date, e.start ? hm(e.start) : '', hm(e.at), e.start ? Math.round((e.at - e.start) / 60000) : '', e.title, e.list, PRI[e.pri], (e.tags || []).join(' '), e.origDue || e.due || '', e.notes || ''].map(q).join(','))).join('\r\n');
 }
 async function logAction(act, a) {
   V.logTyping = false;
@@ -2868,7 +2938,7 @@ function settingsPop(anchor) {
     const cur = S.settings.accent || '', f = S.settings.font || 'inter', th = S.settings.theme || 'auto';
     el.innerHTML = `<div class="mlabel">Accent color</div><div class="swatches"><button data-acc="" class="${!cur ? 'on' : ''}" aria-label="Default accent" style="background:conic-gradient(#2740CB 0 50%,#22D3EE 0)"></button>${ACCENTS.slice(1).map(c => `<button style="background:${c}" data-acc="${c}" class="${cur === c ? 'on' : ''}" aria-label="Accent ${c}"></button>`).join('')}<input type="color" id="acccustom" value="${cur || '#2740CB'}" aria-label="Pick any accent color" title="Pick any color" style="width:28px;height:28px;border:0;padding:0;background:none;cursor:pointer"></div>
       <div class="mlabel">Font</div>${[['inter', 'Inter'], ['onest', 'Onest'], ['system', 'System default']].map(([k, n]) => `<button data-font="${k}">${f === k ? '✓ ' : ''}${n}</button>`).join('')}
-      <div class="mlabel">Tasks</div><button data-tone="1">Task alarm tone: ${esc(toneLabel(S.settings.taskSound || 'beep'))}</button><button data-roll="1">${S.settings.rollover !== false ? '✓ ' : ''}Move unfinished tasks to the next day</button>
+      <div class="mlabel">Tasks</div><button data-tone="1">Task alarm tone: ${esc(toneLabel(S.settings.taskSound || DEF_TONE))}</button><button data-roll="1">${S.settings.rollover !== false ? '✓ ' : ''}Move unfinished tasks to the next day</button>
       <button data-keep="1">Keep work log: ${keepLabel()}</button>
       <div class="mlabel">Theme</div>${[['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark']].map(([k, n]) => `<button data-th="${k}">${th === k ? '✓ ' : ''}${n}</button>`).join('')}
       ${!NATIVE && !window.claude ? `<div class="mlabel">Apps</div><button data-sec="android">Get the Android app</button>` : ''}
@@ -2890,7 +2960,7 @@ function settingsPop(anchor) {
     if ('acc' in b.dataset) S.settings.accent = b.dataset.acc || '';
     if (b.dataset.font) S.settings.font = b.dataset.font;
     if (b.dataset.th) S.settings.theme = b.dataset.th;
-    if (b.dataset.tone) { const i = TONE_KEYS.indexOf(S.settings.taskSound || 'beep'); S.settings.taskSound = TONE_KEYS[(i + 1) % TONE_KEYS.length]; audio(); playSound(S.settings.taskSound); save(); draw(); return; }
+    if (b.dataset.tone) { const i = TONE_KEYS.indexOf(S.settings.taskSound || DEF_TONE); S.settings.taskSound = TONE_KEYS[(i + 1) % TONE_KEYS.length]; audio(); playSound(S.settings.taskSound); save(); draw(); return; }
     if (b.dataset.keep) { const o = [6, 12, 24, 0], c = keepMonths(); S.settings.keepMonths = o[(o.indexOf(c) + 1) % o.length]; save(); draw(); if (V.view === 'log') renderMain(); return; }
     if (b.dataset.roll) { S.settings.rollover = S.settings.rollover === false; save(); draw(); if (S.settings.rollover) renderAll(); return; }
     if (b.dataset.sec) {
