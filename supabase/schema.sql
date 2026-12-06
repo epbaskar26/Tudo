@@ -96,3 +96,25 @@ create policy "Own history" on public.tudo_history for all to authenticated
 drop policy if exists "Two-step when enabled" on public.tudo_history;
 create policy "Two-step when enabled" on public.tudo_history as restrictive for all to authenticated
   using ((select public.tudo_aal_ok())) with check ((select public.tudo_aal_ok()));
+
+-- so the database refuses its save instead of letting it overwrite newer data.
+
+alter table public.tudo_state add column if not exists rev bigint not null default 0;
+
+create or replace function public.tudo_state_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.rev is null or new.rev <= old.rev then
+    raise exception 'This copy of Tudo is out of date. Reload the page or update the app.'
+      using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists tudo_state_guard on public.tudo_state;
+create trigger tudo_state_guard before update on public.tudo_state
+  for each row execute function public.tudo_state_guard();
