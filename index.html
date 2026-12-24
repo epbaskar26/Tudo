@@ -540,6 +540,7 @@ body{overscroll-behavior-y:contain}
 #ptr.spin span{animation:ptrspin .7s linear infinite;border-color:var(--line);border-top-color:var(--accent)}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
 .sidefoot #sync{cursor:pointer}
+.sidefoot #sync.bad{color:#c62828;font-weight:600}
 @media (max-width:820px){
   .head{flex-wrap:wrap;align-items:flex-start;gap:10px}
   .head .grow{flex:1 1 100%}
@@ -708,7 +709,7 @@ let S;
 if (SBMODE) { let prefs = {}; try { prefs = JSON.parse(localStorage.getItem('tudo:prefs') || '{}'); } catch (e) {} S = emptyState(null, prefs); ENC.sealed = true; }
 else { try { const ls = localStorage.getItem('daybook:v1'); if (ls) adoptStored(ls); else S = fresh(); } catch (e) { S = fresh(); } }
 const V = { calMode: (typeof innerWidth !== 'undefined' && innerWidth <= 820) ? 'month' : 'week', view: 'tasks', f: { type: 'smart', id: 'today' }, sel: null, cal: today().slice(0, 7), calSel: today(), collapsed: { done: true }, sort: 'date' };
-let store = { kind: 'local' }, saveTimer = null, syncText = 'Saved on this device';
+let store = { kind: 'local' }, saveTimer = null, syncText = 'Saved on this device', syncBad = false;
 
 function save() {
   if (SBMODE && !ENC.sealed) SB.dirty = true;
@@ -729,7 +730,7 @@ function save() {
     }
   }, 600);
 }
-function setSync(t) { syncText = t; const el = $('#sync'); if (el) el.textContent = t; }
+function setSync(t, bad) { syncText = t; syncBad = !!bad; const el = $('#sync'); if (el) { el.textContent = t; el.classList.toggle('bad', syncBad); } }
 
 async function initStore() {
   try {
@@ -982,7 +983,7 @@ function renderSide() {
       <button class="nav${on('smart', 'done')}" data-act="f" data-type="smart" data-id="done">${I.check}<span class="name">Completed</span></button>
       <button class="nav${on('smart', 'trash')}" data-act="f" data-type="smart" data-id="trash">${I.close}<span class="name">Trash</span></button>
     </div>
-    <div class="sidefoot"><span id="sync">${syncText}</span></div>`;
+    <div class="sidefoot"><span id="sync"${syncBad ? ' class="bad"' : ''}>${esc(syncText)}</span></div>`;
 }
 
 function headHTML(title, sub, extra = '') {
@@ -2575,16 +2576,28 @@ async function sbBoot() {
 /* Reads the server row. Uses the rev column (a counter the database insists goes up on every save,
    see supabase/schema.sql) when it exists, and works without it until that SQL has been run. */
 async function sbRow() {
+  if (SB.noRev && Date.now() - (SB.noRevAt || 0) > 60000) SB.noRev = false; // the sync guard SQL may have been run since
   if (!SB.noRev) {
     const r = await SB.client.from('tudo_state').select('data, updated_at, rev').eq('user_id', SB.uid).maybeSingle();
     if (!r.error) return r;
-    if (r.error.code !== '42703' && !/rev/.test(r.error.message || '')) return r;
-    SB.noRev = true;
+    if (r.error.code !== '42703') return r;
+    SB.noRev = true; SB.noRevAt = Date.now();
   }
   return SB.client.from('tudo_state').select('data, updated_at').eq('user_id', SB.uid).maybeSingle();
 }
 /* The last server copy this device synced with: needed to merge changes this device never uploaded. */
-function sbKeepBase(str, at) { try { localStorage.setItem(sbKey('base'), JSON.stringify({ s: str, at })); } catch (e) {} }
+/* Browser storage is small (about 5 MB). The unsynced copy and the base copy must always fit, so when
+   storage is full, older local versions are dropped to make room instead of the write failing silently. */
+function lsSet(k, v) {
+  for (let i = 0; i < 12; i++) {
+    try { localStorage.setItem(k, v); return true; } catch (e) {
+      const ver = verLoad(); if (!ver.length) break;
+      ver.pop(); try { if (ver.length) localStorage.setItem(sbKey('versions'), JSON.stringify(ver)); else localStorage.removeItem(sbKey('versions')); } catch (e2) { try { localStorage.removeItem(sbKey('versions')); } catch (e3) {} }
+    }
+  }
+  console.warn('Tudo: browser storage is full, could not keep', k); return false;
+}
+function sbKeepBase(str, at) { lsSet(sbKey('base'), JSON.stringify({ s: str, at })); }
 function sbSaved(data) { SB.serverAt = data.updated_at; SB.rev = data.rev || 0; }
 // Loads the newest encrypted state (server, or this device's unsynced copy). Leaves it sealed.
 async function sbFetch() {
@@ -2705,19 +2718,23 @@ async function sbPush() {
     for (let attempt = 0; attempt < 5; attempt++) {
       if (ENC.sealed) return;
       const str = await serializeState(), at = Date.now(), iso = new Date(at).toISOString();
-      try { localStorage.setItem(sbKey('state'), JSON.stringify({ s: str, at, dirty: true, baseAt: SB.serverAt })); localStorage.setItem('tudo:prefs', JSON.stringify(Object.fromEntries(PUB_SETTINGS.map(k => [k, S.settings[k]])))); } catch (e) {}
+      lsSet(sbKey('state'), JSON.stringify({ s: str, at, dirty: true, baseAt: SB.serverAt }));
+      try { localStorage.setItem('tudo:prefs', JSON.stringify(Object.fromEntries(PUB_SETTINGS.map(k => [k, S.settings[k]])))); } catch (e) {}
       let res;
       const cols = SB.noRev ? 'updated_at' : 'updated_at, rev';
       if (SB.serverAt) res = SB.noRev
         ? await SB.client.from('tudo_state').update({ data: str, updated_at: iso }).eq('user_id', SB.uid).eq('updated_at', SB.serverAt).select(cols)
         : await SB.client.from('tudo_state').update({ data: str, updated_at: iso, rev: SB.rev + 1 }).eq('user_id', SB.uid).eq('rev', SB.rev).select(cols);
       else res = await SB.client.from('tudo_state').insert(SB.noRev ? { user_id: SB.uid, data: str, updated_at: iso } : { user_id: SB.uid, data: str, updated_at: iso, rev: 1 }).select(cols);
-      if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204') && !SB.noRev) { SB.noRev = true; continue; }
+      if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204') && !SB.noRev) { SB.noRev = true; SB.noRevAt = Date.now(); continue; }
+      // Refused by the sync guard: this tab's idea of the save counter is out of step (for example the guard SQL
+      // was run after the page loaded). Re-read the row, merge, and save again with the right counter.
+      if (res.error && res.error.code === 'P0001' && attempt < 4) { SB.noRev = false; res = { data: [] }; }
       if (res.error && res.error.code !== '23505') throw res.error;
       if (!res.error && res.data && res.data.length) {
         sbSaved(res.data[0]); SB.lastSync = at; SB.dirty = false;
         SB.base = clone(S);
-        try { localStorage.setItem(sbKey('state'), JSON.stringify({ s: str, at, dirty: false, baseAt: SB.serverAt })); } catch (e) {}
+        lsSet(sbKey('state'), JSON.stringify({ s: str, at, dirty: false, baseAt: SB.serverAt }));
         sbKeepBase(str, SB.serverAt);
         setSync('Synced ' + hm(Date.now()));
         verDaily(str);
@@ -2736,7 +2753,8 @@ async function sbPush() {
     throw new Error('Too many sync conflicts');
   } catch (e) {
     console.warn('Tudo sync failed', e);
-    setSync('Offline. Changes will sync later.');
+    const msg = (e && (e.message || e.code)) || 'unknown error', net = /fetch|network|load failed|timeout/i.test(msg);
+    setSync(net ? 'Offline. Changes will sync later.' : 'Not saved: ' + msg.slice(0, 120) + ' Tap to retry.', !net);
     clearTimeout(SB.retry); SB.retry = setTimeout(() => { if (SB.dirty && !ENC.sealed) save(); }, 15000);
   } finally {
     SB.pushing = false;
@@ -2754,7 +2772,7 @@ async function sbPull(force) {
     const remote = await sbDecodeRow(data.data);
     S = clone(SB.dirty ? mergeState(SB.base, S, remote) : remote);
     SB.base = clone(remote); sbSaved(data); SB.lastSync = Date.parse(data.updated_at) || Date.now(); sbKeepBase(data.data, data.updated_at);
-    if (!SB.dirty) try { localStorage.setItem(sbKey('state'), JSON.stringify({ s: data.data, at: SB.lastSync, dirty: false, baseAt: data.updated_at })); } catch (e) {}
+    if (!SB.dirty) lsSet(sbKey('state'), JSON.stringify({ s: data.data, at: SB.lastSync, dirty: false, baseAt: data.updated_at }));
     afterStateSwap();
     if (SB.dirty) save();
     setSync('Synced ' + hm(Date.now()));
@@ -2769,7 +2787,7 @@ function verLoad() { try { return JSON.parse(localStorage.getItem(sbKey('version
 function verKeep(s, at, note) {
   if (!SB.uid || !s) return;
   const v = verLoad(); if (v.some(x => x.s === s)) return;
-  v.unshift({ s, at: at || Date.now(), note }); while (v.length > 10) v.pop();
+  v.unshift({ s, at: at || Date.now(), note }); while (v.length > 10 || (v.length > 1 && JSON.stringify(v).length > 1500000)) v.pop();
   for (let n = v.length; n > 0; n--) { try { localStorage.setItem(sbKey('versions'), JSON.stringify(v.slice(0, n))); return; } catch (e) {} }
 }
 async function verDaily(str) {
@@ -2880,6 +2898,8 @@ async function sbSignOut() {
   LOG.months = {}; LOG.loaded = {}; CL.items = {}; CL.sel = null; V.sel = null; V.view = 'tasks';
   renderAll(); gate('sb-signin');
 }
+/* Shown in Settings so the phone app and the website can be compared at a glance. */
+const TUDO_VERSION = '2026.12.24';
 function sbSettingsHTML() {
   return `<div class="mlabel">Account</div><div class="acct"><b>${esc(sbName())}</b>${esc(SB.user ? SB.user.email : '')}</div>
     <button data-sec="sb-autolock">Auto-lock: ${(S.settings.autoLock ?? 15) ? 'after ' + (S.settings.autoLock ?? 15) + ' min idle' : 'off'}</button>
@@ -2888,7 +2908,8 @@ function sbSettingsHTML() {
     <button data-sec="newcodes">New recovery codes (${(S.auth && S.auth.rec || []).length} left)</button>
     <button data-sec="sb-versions">Restore earlier data</button>
     <button data-sec="sb-signout">Sign out</button>
-    <button data-sec="sb-delete" style="color:var(--over)">Delete account</button>`;
+    <button data-sec="sb-delete" style="color:var(--over)">Delete account</button>
+    <div class="mlabel" style="margin-top:10px">Tudo ${TUDO_VERSION}${window.TUDO_BUILD ? ' (web build ' + esc(window.TUDO_BUILD.slice(0, 7)) + ')' : NATIVE ? ' (Android)' : ''}. Sync status: ${esc(syncText)}</div>`;
 }
 function sbSetting(k) {
   if (k === 'sb-signout') return sbSignOut();
