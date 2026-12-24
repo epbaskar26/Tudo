@@ -810,9 +810,10 @@ function startTask(id) {
 }
 /* 95 min -> "1h 35m", 20 min -> "20m" */
 function spanText(ms) { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? 'under 1m' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : ''); }
+function notePurged(ids) { const cut = Date.now() - 40 * 864e5; S.purged = (S.purged || []).filter(x => x.at > cut).concat(ids.map(id => ({ id, at: Date.now() }))).slice(-1000); }
 function delTask(id) {
   const t = S.tasks.find(x => x.id === id); if (!t) return;
-  if (t.deleted) { S.tasks = S.tasks.filter(x => x.id !== id); }
+  if (t.deleted) { S.tasks = S.tasks.filter(x => x.id !== id); notePurged([id]); }
   else { t.deleted = true; toast('Moved to trash', () => { t.deleted = false; save(); renderAll(); }); }
   if (V.sel === id) V.sel = null;
   save(); renderAll();
@@ -1351,7 +1352,7 @@ document.addEventListener('click', e => {
     case 'pri': if (t) { t.pri = Number(a.dataset.p); save(); renderAll(); } break;
     case 'del': delTask(id); break;
     case 'restore': if (t) { t.deleted = false; save(); renderAll(); } break;
-    case 'emptytrash': S.tasks = S.tasks.filter(x => !x.deleted); save(); renderAll(); break;
+    case 'emptytrash': notePurged(S.tasks.filter(x => x.deleted).map(x => x.id)); S.tasks = S.tasks.filter(x => !x.deleted); save(); renderAll(); break;
     case 'subdone': if (t) { const s = t.subs.find(x => x.id === a.dataset.sid); s.d = !s.d; save(); renderAll(); } break;
     case 'subdel': if (t) { t.subs = t.subs.filter(x => x.id !== a.dataset.sid); save(); renderAll(); } break;
     case 'newlist': listModal(); break;
@@ -2417,8 +2418,32 @@ function logModal(e, day) {
   });
 }
 let logMaintDone = '';
+/* A finished task whose work log entry was saved but whose task was not (a refused save) is missing from
+   Yesterday, Completed and the calendar. Rebuild such tasks from their entries (last 30 days, the span completed
+   tasks are kept), unless the task was deleted for good on purpose. */
+async function logRepair() {
+  if (SBMODE && !SB.ready) return false;
+  const cut = Date.now() - 30 * 864e5, have = new Set(S.tasks.map(t => t.id)), gone = new Set((S.purged || []).map(x => x.id));
+  const months = [monthOf(today()), addMonths(monthOf(today()), -1)];
+  let n = 0;
+  for (const m of months) {
+    const arr = await logEnsure(m);
+    for (const e of arr) {
+      if (e.type !== 'task' || !e.taskId || !e.at || e.at < cut || have.has(e.taskId) || gone.has(e.taskId) || LOG.tomb.has(e.id)) continue;
+      const l = S.lists.find(x => x.name === e.list) || { id: 'inbox' };
+      S.tasks.push({ ...parseQuick('x', {}), id: e.taskId, title: e.title, notes: e.notes || '', subs: [], tags: e.tags || [], pri: e.pri || 0, listId: l.id,
+        due: e.due || e.date, time: e.time || '', origDue: e.origDue || undefined, done: true, doneAt: e.at, startedAt: e.start || null,
+        logId: e.id === e.taskId + ':' + e.at ? undefined : e.id, created: e.at, deleted: false, restored: true });
+      have.add(e.taskId); n++;
+    }
+  }
+  if (n) { save(); renderAll(); toast(n === 1 ? 'Restored 1 finished task from the work log' : 'Restored ' + n + ' finished tasks from the work log'); }
+  return true;
+}
+let logRepairDone = false;
 async function logMaintain() {
   if (ENC.sealed || (S.auth && S.auth.wrap && !ENC.key)) return;
+  if (!logRepairDone) { try { logRepairDone = await logRepair(); } catch (e) { console.warn('Tudo log repair', e); } if (!logRepairDone) setTimeout(logMaintain, 3000); }
   if (logMaintDone === today()) return; logMaintDone = today();
   // 1. make sure every completed task and focus session is in the log
   const byM = {};
@@ -2668,7 +2693,7 @@ function mergeList(b = [], l = [], r = [], key = 'id') {
   for (const [id, bx] of B) if (!L.has(id) && R.has(id) && J(R.get(id)) === J(bx)) out.delete(id); // removed here
   return [...out.values()];
 }
-const LIST_KEYS = { tasks: 'id', lists: 'id', alarms: 'id', clips: 'id', habits: 'id', snooze: 'key' };
+const LIST_KEYS = { tasks: 'id', lists: 'id', alarms: 'id', clips: 'id', habits: 'id', snooze: 'key', purged: 'id' };
 function mergeState(b, l, r) {
   b = b || {};
   const o = {};
